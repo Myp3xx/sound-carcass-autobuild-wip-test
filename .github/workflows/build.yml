@@ -1,0 +1,90 @@
+name: Build SoundCarcass (Windows MinGW & Linux)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build build-essential pkg-config \
+            libgl1-mesa-dev libx11-dev libdbus-1-dev
+
+      - name: Configure and build (Linux)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Collect Linux binaries and CLAP
+        run: |
+          mkdir -p dist/linux
+          find build -maxdepth 3 -type f \( -name "*.clap" -o -executable \) ! -path "*/CMakeFiles/*" \
+            -exec cp -v {} dist/linux/ \;
+          ls -la dist/linux
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-carcass-linux-x64
+          path: dist/linux/*
+
+  build-windows-mingw:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSYS2 MinGW (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ntldd
+
+      - name: Configure and build (Windows MinGW)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Collect EXE, CLAP and all MinGW DLLs
+        run: |
+          mkdir -p dist/windows
+          # Копируем все собранные .exe, .clap и внутренние .dll
+          find build -type f \( -name "*.exe" -o -name "*.clap" -o -name "*.dll" \) ! -path "*/CMakeFiles/*" \
+            -exec cp -v {} dist/windows/ \;
+
+          # Вычисляем через ntldd и копируем все нужные MinGW DLL (libgcc, libstdc++, libwinpthread и др.)
+          for bin in dist/windows/*.exe dist/windows/*.clap; do
+            [ -e "$bin" ] || continue
+            ntldd -R "$bin" | grep -i "/ucrt64/bin/" | awk '{print $3}' | xargs -r -I{} cp -vn {} dist/windows/
+          done
+
+          ls -la dist/windows
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sound-carcass-windows-mingw-x64
+          path: dist/windows/*

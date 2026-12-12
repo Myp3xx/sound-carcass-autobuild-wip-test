@@ -89,16 +89,40 @@ jobs:
       - name: Collect EXE, CLAP and all MinGW DLLs
         run: |
           mkdir -p dist/windows
-          # Копируем все собранные .exe, .clap и внутренние .dll
-          find build -type f \( -name "*.exe" -o -name "*.clap" -o -name "*.dll" \) ! -path "*/CMakeFiles/*" \
-            -exec cp -v {} dist/windows/ \;
 
-          # Вычисляем через ntldd и копируем все нужные MinGW DLL (libgcc, libstdc++, libwinpthread и др.)
+          # 1. Копируем основные цели (.exe и .clap)
+          find build -maxdepth 3 -type f \( -name "*.exe" -o -name "*.clap" \) ! -path "*/CMakeFiles/*" \
+            -exec cp -vf {} dist/windows/ \;
+
+          # 2. Копируем собранные внутри build/ сторонние DLL (если они есть)
+          find build -type f -name "*.dll" ! -path "*/CMakeFiles/*" \
+            -exec cp -vf {} dist/windows/ \; || true
+
+          # 3. Собираем все DLL из /ucrt64/bin/, от которых зависят .exe и .clap
           for bin in dist/windows/*.exe dist/windows/*.clap; do
             [ -e "$bin" ] || continue
-            ntldd -R "$bin" | grep -i "/ucrt64/bin/" | awk '{print $3}' | xargs -r -I{} cp -vn {} dist/windows/
+            echo "=== Dependencies for: $bin ==="
+            ntldd -R "$bin" 2>/dev/null | awk '
+              {
+                for (i = 1; i <= NF; i++) {
+                  if ($i ~ /([Dd]:|\/ucrt64)\/.*\.dll$/i) {
+                    print $i
+                    break
+                  }
+                }
+              }
+            ' | sort -u | while read -r dll_path; do
+              msys_path=$(cygpath -u "$dll_path" 2>/dev/null || echo "$dll_path")
+              if [ -f "$msys_path" ]; then
+                dll_name=$(basename "$msys_path")
+                if [ ! -f "dist/windows/$dll_name" ]; then
+                  cp -vf "$msys_path" "dist/windows/$dll_name"
+                fi
+              fi
+            done
           done
 
+          echo "=== Final dist/windows contents ==="
           ls -la dist/windows
 
       - name: Upload Windows artifact

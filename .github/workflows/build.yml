@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir -p dist/linux
           find build -maxdepth 3 -type f \( -name "*.clap" -o -executable \) ! -path "*/CMakeFiles/*" \
-            -exec cp -v {} dist/linux/ \;
+            -exec cp -vf {} dist/linux/ \;
           ls -la dist/linux
 
       - name: Upload Linux artifact
@@ -62,7 +62,6 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-ntldd
 
       - name: Patch setenv for MinGW in src/scgui/audio.c
         run: |
@@ -98,28 +97,22 @@ jobs:
           find build -type f -name "*.dll" ! -path "*/CMakeFiles/*" \
             -exec cp -vf {} dist/windows/ \; || true
 
-          # 3. Собираем все DLL из /ucrt64/bin/, от которых зависят .exe и .clap
-          for bin in dist/windows/*.exe dist/windows/*.clap; do
-            [ -e "$bin" ] || continue
-            echo "=== Dependencies for: $bin ==="
-            ntldd -R "$bin" 2>/dev/null | awk '
-              {
-                for (i = 1; i <= NF; i++) {
-                  if ($i ~ /([Dd]:|\/ucrt64)\/.*\.dll$/i) {
-                    print $i
-                    break
-                  }
-                }
-              }
-            ' | sort -u | while read -r dll_path; do
-              msys_path=$(cygpath -u "$dll_path" 2>/dev/null || echo "$dll_path")
-              if [ -f "$msys_path" ]; then
-                dll_name=$(basename "$msys_path")
-                if [ ! -f "dist/windows/$dll_name" ]; then
-                  cp -vf "$msys_path" "dist/windows/$dll_name"
-                fi
+          # 3. Рекурсивно собираем все DLL из /ucrt64/bin/ через objdump
+          copy_deps() {
+            local target="$1"
+            objdump -p "$target" 2>/dev/null | awk '/DLL Name:/ {print $3}' | while read -r dll_name; do
+              [ -n "$dll_name" ] || continue
+              local src_dll="/ucrt64/bin/$dll_name"
+              if [ -f "$src_dll" ] && [ ! -f "dist/windows/$dll_name" ]; then
+                cp -vf "$src_dll" "dist/windows/$dll_name"
+                copy_deps "$src_dll"
               fi
             done
+          }
+
+          for bin in dist/windows/*.exe dist/windows/*.clap; do
+            [ -e "$bin" ] || continue
+            copy_deps "$bin"
           done
 
           echo "=== Final dist/windows contents ==="

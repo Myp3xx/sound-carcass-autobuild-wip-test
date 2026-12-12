@@ -82,7 +82,11 @@ jobs:
 
       - name: Configure and build (Windows MinGW)
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-static -static-libgcc -static-libstdc++" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
           cmake --build build --parallel
 
       - name: Collect EXE, CLAP and all MinGW DLLs
@@ -97,7 +101,7 @@ jobs:
           find build -type f -name "*.dll" ! -path "*/CMakeFiles/*" \
             -exec cp -vf {} dist/windows/ \; || true
 
-          # 3. Рекурсивно собираем все DLL из /ucrt64/bin/ через objdump
+          # 3. Рекурсивно собираем все оставшиеся нестатические DLL из /ucrt64/bin/
           copy_deps() {
             local target="$1"
             objdump -p "$target" 2>/dev/null | awk '/DLL Name:/ {print $3}' | while read -r dll_name; do

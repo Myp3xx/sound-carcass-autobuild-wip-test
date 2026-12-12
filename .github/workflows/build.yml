@@ -21,7 +21,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             cmake ninja-build build-essential pkg-config \
-            libgl1-mesa-dev libx11-dev libdbus-1-dev
+            libgl1-mesa-dev libx11-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
 
       - name: Configure and build (Linux)
         run: |
@@ -62,6 +63,23 @@ jobs:
             mingw-w64-ucrt-x86_64-ninja
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-ntldd
+
+      - name: Patch setenv for MinGW in src/scgui/audio.c
+        run: |
+          if ! grep -q "static int setenv(" src/scgui/audio.c; then
+            awk '
+              NR==1 {
+                print "#ifdef _WIN32"
+                print "#include <stdlib.h>"
+                print "static int setenv(const char *name, const char *value, int overwrite) {"
+                print "  if (!overwrite && getenv(name) != NULL) return 0;"
+                print "  return _putenv_s(name, value);"
+                print "}"
+                print "#endif"
+              }
+              { print }
+            ' src/scgui/audio.c > src/scgui/audio.c.tmp && mv src/scgui/audio.c.tmp src/scgui/audio.c
+          fi
 
       - name: Configure and build (Windows MinGW)
         run: |
